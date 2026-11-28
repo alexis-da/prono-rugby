@@ -28,6 +28,8 @@ interface DbMatch {
   status: 'scheduled' | 'live' | 'final'
   result_source: 'auto' | 'manual' | null
   result_updated_at: string | null
+  home_tries: number | null
+  away_tries: number | null
 }
 
 export interface SyncOptions {
@@ -71,11 +73,20 @@ const ymd = (d: Date) => d.toISOString().slice(0, 10).replace(/-/g, '')
 // deno-lint-ignore no-explicit-any
 type Json = any
 
-/** Texte du chrono affiché dans l'appli. */
+/**
+ * Texte du chrono affiché dans l'appli.
+ * Observé en direct (Top 14, 28/11/2026) : ESPN laisse parfois le chrono bloqué
+ * à "1'" (clock = 0) pendant tout le match. On n'affiche donc la minute que si
+ * le chrono avance vraiment, sinon la période.
+ */
 export function clockLabel(status: Json): string {
   const name: string = status?.type?.name ?? ''
   if (name.includes('HALFTIME')) return 'Mi-temps'
-  return status?.displayClock || status?.type?.shortDetail || 'En cours'
+  if (Number(status?.clock) > 0 && status?.displayClock) return status.displayClock
+  if (name.includes('FIRST_HALF') || status?.period === 1) return '1re mi-temps'
+  if (name.includes('SECOND_HALF') || status?.period === 2) return '2e mi-temps'
+  if (name.includes('EXTRA') || name.includes('OVERTIME')) return 'Prolongations'
+  return 'En cours'
 }
 
 export async function syncResults(opts: SyncOptions): Promise<SyncResult> {
@@ -91,7 +102,7 @@ export async function syncResults(opts: SyncOptions): Promise<SyncResult> {
 
   const from = new Date(now.getTime() - LOOKBACK_DAYS * 86_400_000).toISOString()
   const matches = await db.get<DbMatch[]>(
-    `matches?select=id,kickoff,home,away,status,result_source,result_updated_at` +
+    `matches?select=id,kickoff,home,away,status,result_source,result_updated_at,home_tries,away_tries` +
       `&kickoff=gte.${encodeURIComponent(from)}&kickoff=lte.${encodeURIComponent(now.toISOString())}&order=kickoff.asc`,
   )
   const recheckBefore = now.getTime() - RECHECK_FINAL_MIN * 60_000
@@ -100,6 +111,9 @@ export async function syncResults(opts: SyncOptions): Promise<SyncResult> {
       m.result_source !== 'manual' &&
       (m.status !== 'final' ||
         m.result_source === null ||
+        // ESPN ne publie les essais/cartons qu'après le match : on revérifie à chaque passage tant qu'ils manquent
+        m.home_tries === null ||
+        m.away_tries === null ||
         !m.result_updated_at ||
         new Date(m.result_updated_at).getTime() < recheckBefore),
   )

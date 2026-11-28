@@ -282,3 +282,5 @@ code { background: var(--surface-2); padding: 0.1rem 0.3rem; border-radius: 4px;
 .points.provisional { color: var(--live); }
 .live-banner { font-size: 0.88rem; padding: 0.55rem 0.75rem; border-radius: 10px; background: var(--danger-soft); color: var(--live); font-weight: 600; }
 .live-pts { display: block; font-size: 0.7rem; font-weight: 600; color: var(--live); white-space: nowrap; }
+
+.recap td.real { font-size: 0.85rem; }

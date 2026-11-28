@@ -27,6 +27,10 @@ const digits = (v: string, max: number) => v.replace(/[^0-9]/g, '').slice(0, max
 const pair = (a: number | null | undefined, b: number | null | undefined) =>
   a == null || b == null ? '–' : `${a} – ${b}`
 
+/** Valeur réelle des essais/cartons : ESPN ne les publie souvent qu'après le match. */
+const realPair = (a: number | null, b: number | null, finished: boolean) =>
+  a == null || b == null ? (finished ? '–' : 'après le match') : `${a} – ${b}`
+
 export default function MatchCard({ match, now, mine, boosted, boostBlocked, others, onSave, onToggleBoost }: Props) {
   const started = new Date(match.kickoff).getTime() <= now
   const finished = match.status === 'final'
@@ -154,12 +158,12 @@ export default function MatchCard({ match, now, mine, boosted, boostBlocked, oth
               <tr>
                 <td>Essais</td>
                 <td>{pair(mine?.home_tries, mine?.away_tries)}</td>
-                {(finished || live) && <td>{pair(match.home_tries, match.away_tries)}</td>}
+                {(finished || live) && <td className="real">{realPair(match.home_tries, match.away_tries, finished)}</td>}
               </tr>
               <tr>
                 <td>Cartons jaunes</td>
                 <td>{pair(mine?.home_yellows, mine?.away_yellows)}</td>
-                {(finished || live) && <td>{pair(match.home_yellows, match.away_yellows)}</td>}
+                {(finished || live) && <td className="real">{realPair(match.home_yellows, match.away_yellows, finished)}</td>}
               </tr>
             </tbody>
           </table>
