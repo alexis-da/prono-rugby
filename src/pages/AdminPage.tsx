@@ -108,6 +108,11 @@ function ScoreRow({ match, onChanged }: { match: Match; onChanged: () => void })
       <div className="admin-source">
         {match.status === 'live' && <span className="pill live"><span className="live-dot" aria-hidden /> En direct · {match.live_clock}</span>}
         {match.result_source === 'auto' && <span className="pill open">Auto · ESPN</span>}
+        {match.result_source === 'auto' && match.status === 'final' && (match.home_tries === null || match.home_yellows === null) && (
+          <span className="pill warn" title="ESPN publie parfois les essais et cartons tard, voire jamais : la synchro réessaie pendant 3 jours. Tu peux aussi les saisir à la main.">
+            Essais/cartons en attente d’ESPN
+          </span>
+        )}
         {match.result_source === 'manual' && (
           <>
             <span className="pill warn">Saisi à la main</span>
