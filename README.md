@@ -40,7 +40,7 @@ supabase/schema.sql     tables, règles de sécurité, calcul des points
 supabase/seed_2027.sql  calendrier du Tournoi 2027 (15 matchs)
 supabase/migrations/    mises à jour d'une base déjà installée
 supabase/functions/sync-results/index.ts
-                        récupération automatique des résultats (ESPN)
+                        récupération automatique des résultats (site officiel du 6 Nations, ESPN en secours)
 src/                    l'application
 ```
 
@@ -71,7 +71,7 @@ src/                    l'application
 
 ### 3. Résultats automatiques (5 minutes)
 
-La fonction `sync-results` interroge l'API publique d'ESPN (gratuite, sans clé) **chaque minute**. Elle suit les matchs en direct : score, essais, cartons jaunes et chrono, avec des points provisoires. Au coup de sifflet final, elle enregistre le résultat définitif. Elle ne touche jamais un résultat que l'admin a saisi à la main.
+La fonction `sync-results` interroge **chaque minute** l'API du site officiel du Tournoi (sixnationsrugby.com), avec l'API publique d'ESPN en secours. Les deux sont gratuites et sans clé. Elle suit les matchs en direct : score, essais, cartons jaunes et chrono, avec des points provisoires. Au coup de sifflet final, elle enregistre le résultat définitif. Elle ne touche jamais un résultat que l'admin a saisi à la main.
 
 1. Dans Supabase, va dans **Edge Functions > Deploy a new function > Via Editor**.
 2. Nomme-la exactement `sync-results`, remplace le code d'exemple par le contenu de `supabase/functions/sync-results/index.ts`, puis clique sur **Deploy**.
@@ -89,7 +89,7 @@ La fonction `sync-results` interroge l'API publique d'ESPN (gratuite, sans clé)
    ```
 5. Pour vérifier, ouvre l'onglet **Admin** de l'appli et clique sur **Synchroniser maintenant**. La ligne « Dernière synchro » doit se mettre à jour. Hors période de match, elle affiche « Aucun match à synchroniser ».
 
-> Les données viennent d'une API ESPN **non officielle** : elle peut changer sans prévenir. Si un résultat manque ou paraît faux, l'admin le saisit à la main dans l'onglet **Admin** : il passe alors en « Saisi à la main » et n'est plus jamais écrasé. Le bouton « Repasser en automatique » rend la main à la synchro.
+> Ces deux API ne sont **pas documentées** : elles peuvent changer sans prévenir. Si le site officiel ne répond pas, la synchro passe sur ESPN ; s'il manque les essais ou les cartons d'un match terminé, elle les complète avec ESPN. Si un résultat manque ou paraît faux, l'admin le saisit à la main dans l'onglet **Admin** : il passe alors en « Saisi à la main » et n'est plus jamais écrasé. Le bouton « Repasser en automatique » rend la main à la synchro.
 
 ### 4. Lancer la ligue
 

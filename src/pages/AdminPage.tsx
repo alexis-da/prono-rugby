@@ -107,16 +107,18 @@ function ScoreRow({ match, onChanged }: { match: Match; onChanged: () => void })
       </div>
       <div className="admin-source">
         {match.status === 'live' && <span className="pill live"><span className="live-dot" aria-hidden /> En direct · {match.live_clock}</span>}
-        {match.result_source === 'auto' && <span className="pill open">Auto · ESPN</span>}
+        {match.result_source === 'auto' && <span className="pill open" title={match.espn_event_id?.startsWith('ESPN') ? 'Source : ESPN (secours)' : 'Source : site officiel du Tournoi'}>
+            Auto · {match.espn_event_id?.startsWith('ESPN') ? 'ESPN' : '6 Nations'}
+          </span>}
         {match.result_source === 'auto' && match.status === 'final' && (match.home_tries === null || match.home_yellows === null) && (
-          <span className="pill warn" title="ESPN publie parfois les essais et cartons tard, voire jamais : la synchro réessaie pendant 3 jours. Tu peux aussi les saisir à la main.">
-            Essais/cartons en attente d’ESPN
+          <span className="pill warn" title="Les essais et cartons sont parfois publiés en retard : la synchro réessaie pendant 3 jours (site officiel puis ESPN). Tu peux aussi les saisir à la main.">
+            Essais/cartons en attente
           </span>
         )}
         {match.result_source === 'manual' && (
           <>
             <span className="pill warn">Saisi à la main</span>
-            <button className="link small" onClick={backToAuto} title="La prochaine synchro remplacera ce résultat par celui d'ESPN">
+            <button className="link small" onClick={backToAuto} title="La prochaine synchro remplacera ce résultat par celui du site officiel du Tournoi">
               Repasser en automatique
             </button>
           </>
@@ -188,7 +190,8 @@ export default function AdminPage() {
       <div className="card">
         <h2>Synchro automatique</h2>
         <p className="muted small">
-          Le score, les essais et les cartons sont récupérés sur ESPN chaque minute, en direct pendant les matchs
+          Le score, les essais et les cartons sont récupérés chaque minute sur le site officiel du Tournoi (ESPN en
+          secours), en direct pendant les matchs
           (points provisoires) puis au coup de sifflet final. Un résultat saisi à la main n’est jamais écrasé et
           compte comme résultat final.
         </p>

@@ -1,7 +1,8 @@
 // =====================================================================
 //  Edge Function Supabase : sync-results
-//  Récupère sur l'API publique d'ESPN le score, les essais et les cartons
-//  jaunes des matchs, EN DIRECT pendant le match puis au coup de sifflet final.
+//  Récupère le score, les essais et les cartons jaunes des matchs, EN DIRECT
+//  pendant le match puis au coup de sifflet final.
+//  Source principale : API du site officiel sixnationsrugby.com ; secours : ESPN.
 //
 //  - Programmée toutes les minutes (Supabase > Integrations > Cron).
 //  - Pendant un match : status = 'live' (points provisoires) + chrono.
@@ -12,6 +13,11 @@
 //    l'éditeur d'Edge Functions du tableau de bord Supabase.
 // =====================================================================
 
+// Source principale : API officielle du site sixnationsrugby.com (compétition 1055 = Tournoi masculin,
+// saison = année × 100, ex. 202700). Source de secours : API publique d'ESPN.
+const SIX_NATIONS_API = 'https://sdp.sixnationsrugby.com/api'
+const SIX_NATIONS_COMP = 1055
+const OFFICIAL_TEAMS: Record<string, string> = { fra: 'FRA', eng: 'ENG', ire: 'IRL', sco: 'SCO', wal: 'WAL', ita: 'ITA' }
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/rugby/180659' // 180659 = Six Nations
 const ESPN_TEAMS: Record<string, string> = { FRA: 'FRA', ENG: 'ENG', IRE: 'IRL', IRL: 'IRL', SCO: 'SCO', WAL: 'WAL', ITA: 'ITA' }
 const LOOKBACK_DAYS = 3
@@ -30,6 +36,21 @@ interface DbMatch {
   result_updated_at: string | null
   home_tries: number | null
   away_tries: number | null
+}
+
+/** Ce qu'une source dit d'un match. */
+interface Reading {
+  source: 'site officiel' | 'ESPN'
+  ref: string
+  state: 'pending' | 'live' | 'final'
+  detail?: string
+  home?: number
+  away?: number
+  homeTries?: number | null
+  awayTries?: number | null
+  homeYellows?: number | null
+  awayYellows?: number | null
+  clock?: string | null
 }
 
 export interface SyncOptions {
@@ -89,6 +110,16 @@ export function clockLabel(status: Json): string {
   return 'En cours'
 }
 
+/** Chrono affiché pour un match en cours, d'après l'API officielle. */
+export function officialClock(match: Json): string {
+  const period = String(match?.period?.name ?? match?.period ?? '').toLowerCase()
+  if (period === 'half time') return 'Mi-temps'
+  if (Number(match?.minute) > 0) return `${match.minute}'`
+  if (period === 'first half') return '1re mi-temps'
+  if (period === 'second half') return '2e mi-temps'
+  return 'En cours'
+}
+
 export async function syncResults(opts: SyncOptions): Promise<SyncResult> {
   const fetchFn = opts.fetchFn ?? fetch
   const now = opts.now ?? new Date()
@@ -111,13 +142,70 @@ export async function syncResults(opts: SyncOptions): Promise<SyncResult> {
       m.result_source !== 'manual' &&
       (m.status !== 'final' ||
         m.result_source === null ||
-        // ESPN ne publie les essais/cartons qu'après le match : on revérifie à chaque passage tant qu'ils manquent
+        // Essais/cartons parfois publiés en retard : on revérifie à chaque passage tant qu'ils manquent
         m.home_tries === null ||
         m.away_tries === null ||
         !m.result_updated_at ||
         new Date(m.result_updated_at).getTime() < recheckBefore),
   )
 
+  // ------------------------------------------------------------------
+  //  Source 1 : API officielle du Tournoi (sixnationsrugby.com)
+  // ------------------------------------------------------------------
+  const official = async (path: string): Promise<Json> => {
+    const r = await fetchFn(`${SIX_NATIONS_API}/${path}`)
+    if (!r.ok) throw new Error(`${path} : ${r.status}`)
+    return r.json()
+  }
+  const seasons = new Map<number, Json[]>()
+  const officialSeason = async (year: number) => {
+    if (!seasons.has(year)) {
+      seasons.set(year, (await official(`v1/competitions/${SIX_NATIONS_COMP}/seasons/${year}00/matches?_limit=50`)).data ?? [])
+    }
+    return seasons.get(year)!
+  }
+  async function fromOfficial(m: DbMatch): Promise<Reading | null> {
+    const k = new Date(m.kickoff)
+    const match = (await officialSeason(k.getUTCFullYear())).find((x: Json) => {
+      const teams = [OFFICIAL_TEAMS[x.homeTeam?.abbreviatedName], OFFICIAL_TEAMS[x.awayTeam?.abbreviatedName]]
+      return teams.includes(m.home) && teams.includes(m.away) &&
+        Math.abs(new Date(x.kickoff).getTime() - k.getTime()) < 2 * 86_400_000
+    })
+    if (!match) return null
+    const ref = `6N:${match.matchId}`
+    if (match.matchStatus !== 'result' && match.matchStatus !== 'in-play') {
+      return { source: 'site officiel', ref, state: 'pending', detail: match.matchStatus === 'fixture' ? 'pas encore commencé' : `statut « ${match.matchStatus} »` }
+    }
+    const live = match.matchStatus === 'in-play'
+    const score: Record<string, number> = {}
+    for (const t of [match.homeTeam, match.awayTeam]) {
+      score[OFFICIAL_TEAMS[t.abbreviatedName]] = Number(live ? t.score?.current : (t.score?.final ?? t.score?.current))
+    }
+    const tries: Record<string, number | null> = {}
+    const yellows: Record<string, number | null> = {}
+    try {
+      for (const t of await official(`v1/matches/${match.matchId}/stats/teams`)) {
+        const code = OFFICIAL_TEAMS[t.team?.abbreviation]
+        const ts = t.teamStats ?? {}
+        const has = Object.keys(ts).length > 0 // clé absente = 0 quand les stats existent
+        tries[code] = has ? Number(ts.scoring?.tryScored ?? 0) : null
+        yellows[code] = has ? Number(ts.discipline?.yellowCard ?? 0) : null
+      }
+    } catch {
+      // on garde au moins le score
+    }
+    return {
+      source: 'site officiel', ref, state: live ? 'live' : 'final',
+      home: score[m.home], away: score[m.away],
+      homeTries: tries[m.home] ?? null, awayTries: tries[m.away] ?? null,
+      homeYellows: yellows[m.home] ?? null, awayYellows: yellows[m.away] ?? null,
+      clock: live ? officialClock(match) : null,
+    }
+  }
+
+  // ------------------------------------------------------------------
+  //  Source 2 (secours) : API publique d'ESPN
+  // ------------------------------------------------------------------
   const espn = async (path: string): Promise<Json> => {
     const r = await fetchFn(`${ESPN}/${path}`)
     if (!r.ok) throw new Error(`ESPN ${path} : ${r.status}`)
@@ -128,79 +216,109 @@ export async function syncResults(opts: SyncOptions): Promise<SyncResult> {
     if (!boards.has(day)) boards.set(day, (await espn(`scoreboard?dates=${day}`)).events ?? [])
     return boards.get(day)!
   }
+  async function fromEspn(m: DbMatch): Promise<Reading | null> {
+    const k = new Date(m.kickoff)
+    const days = [ymd(k), ymd(new Date(k.getTime() - 86_400_000)), ymd(new Date(k.getTime() + 86_400_000))]
+    let event: Json = null
+    for (const day of days) {
+      event = (await eventsOn(day)).find((e: Json) => {
+        const codes = e.competitions[0].competitors.map((c: Json) => ESPN_TEAMS[c.team.abbreviation])
+        return codes.includes(m.home) && codes.includes(m.away)
+      })
+      if (event) break
+    }
+    if (!event) return null
+    const ref = `ESPN:${event.id}`
+    const type = event.status?.type ?? {}
+    const finished = type.completed === true
+    const live = type.state === 'in'
+    if (!finished && !live) {
+      return { source: 'ESPN', ref, state: 'pending', detail: type.state === 'post' ? `pas de résultat (${type.description ?? type.name})` : 'pas encore commencé' }
+    }
+    const score: Record<string, number> = {}
+    for (const c of event.competitions[0].competitors) score[ESPN_TEAMS[c.team.abbreviation]] = Number(c.score)
+    // Stats détaillées (essais, cartons) : souvent absentes pendant le match.
+    const stats: Record<string, Record<string, string>> = {}
+    try {
+      const summary = await espn(`summary?event=${event.id}`)
+      for (const t of summary.boxscore?.teams ?? []) {
+        stats[ESPN_TEAMS[t.team.abbreviation]] = Object.fromEntries(
+          (t.statistics?.[0]?.stats ?? []).map((s: Json) => [s.name, s.displayValue]),
+        )
+      }
+    } catch {
+      // on garde au moins le score
+    }
+    const stat = (team: string, name: string) => {
+      const v = Number(stats[team]?.[name])
+      return stats[team]?.[name] != null && Number.isInteger(v) && v >= 0 ? v : null
+    }
+    return {
+      source: 'ESPN', ref, state: finished ? 'final' : 'live',
+      home: score[m.home], away: score[m.away],
+      homeTries: stat(m.home, 'tries'), awayTries: stat(m.away, 'tries'),
+      homeYellows: stat(m.home, 'yellowCards'), awayYellows: stat(m.away, 'yellowCards'),
+      clock: live ? clockLabel(event.status) : null,
+    }
+  }
 
   let updated = 0
   for (const m of todo) {
     const label = `${m.home}–${m.away}`
+    const errors: string[] = []
+    let r: Reading | null = null
     try {
-      const k = new Date(m.kickoff)
-      const days = [ymd(k), ymd(new Date(k.getTime() - 86_400_000)), ymd(new Date(k.getTime() + 86_400_000))]
-      let event: Json = null
-      for (const day of days) {
-        event = (await eventsOn(day)).find((e: Json) => {
-          const codes = e.competitions[0].competitors.map((c: Json) => ESPN_TEAMS[c.team.abbreviation])
-          return codes.includes(m.home) && codes.includes(m.away)
-        })
-        if (event) break
-      }
-      if (!event) { messages.push(`${label} : introuvable chez ESPN`); continue }
-
-      const type = event.status?.type ?? {}
-      const finished = type.completed === true
-      const live = type.state === 'in'
-      if (!finished && !live) {
-        messages.push(`${label} : ${type.state === 'post' ? `pas de résultat (${type.description ?? type.name})` : 'pas encore commencé'}`)
-        continue
-      }
-
-      const score: Record<string, number> = {}
-      for (const c of event.competitions[0].competitors) score[ESPN_TEAMS[c.team.abbreviation]] = Number(c.score)
-      if (!Number.isInteger(score[m.home]) || !Number.isInteger(score[m.away])) {
-        messages.push(`${label} : score illisible`)
-        continue
-      }
-
-      // Stats détaillées (essais, cartons) : peuvent manquer en tout début de match.
-      const stats: Record<string, Record<string, string>> = {}
+      r = await fromOfficial(m)
+    } catch (e) {
+      errors.push(`site officiel : ${(e as Error).message}`)
+    }
+    // Secours ESPN : si le site officiel ne répond pas / ne connaît pas le match,
+    // ou s'il manque les essais/cartons d'un match terminé.
+    const missingStats = (x: Reading | null) =>
+      x?.state === 'final' && (x.homeTries == null || x.awayTries == null || x.homeYellows == null || x.awayYellows == null)
+    if (!r || missingStats(r)) {
       try {
-        const summary = await espn(`summary?event=${event.id}`)
-        for (const t of summary.boxscore?.teams ?? []) {
-          stats[ESPN_TEAMS[t.team.abbreviation]] = Object.fromEntries(
-            (t.statistics?.[0]?.stats ?? []).map((s: Json) => [s.name, s.displayValue]),
-          )
+        const e = await fromEspn(m)
+        if (!r) r = e
+        else if (e?.state === 'final') {
+          r = {
+            ...r,
+            homeTries: r.homeTries ?? e.homeTries, awayTries: r.awayTries ?? e.awayTries,
+            homeYellows: r.homeYellows ?? e.homeYellows, awayYellows: r.awayYellows ?? e.awayYellows,
+          }
         }
-      } catch {
-        // on garde au moins le score
+      } catch (e) {
+        errors.push(`ESPN : ${(e as Error).message}`)
       }
-      const stat = (team: string, name: string) => {
-        const v = Number(stats[team]?.[name])
-        return stats[team]?.[name] != null && Number.isInteger(v) && v >= 0 ? v : null
-      }
-      let homeTries = stat(m.home, 'tries')
-      let awayTries = stat(m.away, 'tries')
-      // Garde-fou : 5 points par essai minimum
-      if (homeTries !== null && homeTries * 5 > score[m.home]) homeTries = null
-      if (awayTries !== null && awayTries * 5 > score[m.away]) awayTries = null
+    }
 
-      const clock = live ? clockLabel(event.status) : null
+    if (!r) { messages.push(`${label} : introuvable${errors.length ? ` (${errors.join(' ; ')})` : ''}`); continue }
+    if (r.state === 'pending') { messages.push(`${label} : ${r.detail}`); continue }
+    if (!Number.isInteger(r.home) || !Number.isInteger(r.away)) { messages.push(`${label} : score illisible`); continue }
+
+    // Garde-fou : 5 points par essai minimum
+    const homeTries = r.homeTries != null && r.homeTries * 5 <= r.home! ? r.homeTries : null
+    const awayTries = r.awayTries != null && r.awayTries * 5 <= r.away! ? r.awayTries : null
+    const live = r.state === 'live'
+    try {
       // Le filtre or=() protège une saisie manuelle faite pendant la synchro.
       await db.patch(`matches?id=eq.${m.id}&or=(result_source.is.null,result_source.eq.auto)`, {
-        home_score: score[m.home],
-        away_score: score[m.away],
+        home_score: r.home,
+        away_score: r.away,
         home_tries: homeTries,
         away_tries: awayTries,
-        home_yellows: stat(m.home, 'yellowCards'),
-        away_yellows: stat(m.away, 'yellowCards'),
-        status: finished ? 'final' : 'live',
-        live_clock: clock,
+        home_yellows: r.homeYellows ?? null,
+        away_yellows: r.awayYellows ?? null,
+        status: live ? 'live' : 'final',
+        live_clock: live ? r.clock ?? 'En cours' : null,
         result_source: 'auto',
         result_updated_at: now.toISOString(),
-        espn_event_id: String(event.id),
+        espn_event_id: r.ref, // référence du match chez la source ("6N:…" ou "ESPN:…")
       })
       updated++
       messages.push(
-        `${label}${live ? ` (en direct, ${clock})` : ''} : ${score[m.home]}–${score[m.away]}` +
-          ` (essais ${homeTries ?? '?'}–${awayTries ?? '?'}, cartons ${stat(m.home, 'yellowCards') ?? '?'}–${stat(m.away, 'yellowCards') ?? '?'})`,
+        `${label}${live ? ` (en direct, ${r.clock})` : ''} : ${r.home}–${r.away}` +
+          ` (essais ${homeTries ?? '?'}–${awayTries ?? '?'}, cartons ${r.homeYellows ?? '?'}–${r.awayYellows ?? '?'}) [${r.source}]`,
       )
     } catch (e) {
       messages.push(`${label} : erreur ${(e as Error).message}`)
