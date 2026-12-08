@@ -10,7 +10,7 @@ Jeu de pronostics entre potes pour le Tournoi des 6 Nations, dans l'esprit de «
 - **Score en direct** : pendant les matchs, le score, les essais, les cartons et les points (provisoires) s'affichent en direct, avec un classement provisoire. Tout devient définitif au coup de sifflet final, et rien n'est à saisir. L'admin peut toujours corriger à la main, et sa saisie est prioritaire.
 - Une page **Admin** pour saisir ou corriger les résultats. Les points sont calculés automatiquement.
 - L'inscription demande un **code d'invitation**.
-- Pensée pour le téléphone, avec un mode sombre automatique.
+- Pensée pour le téléphone, avec un mode sombre automatique, et **installable comme une appli** : un bouton « Installer » ajoute l'icône Prono Rugby sur l'écran d'accueil (fenêtre d'installation sur Android, étapes guidées sur iPhone).
 
 ## Barème
 
@@ -98,7 +98,7 @@ La fonction `sync-results` interroge **chaque minute** l'API du site officiel du
    ```sql
    update profiles set is_admin = true where pseudo = 'TonPseudo';
    ```
-3. Envoie l'adresse et le code d'invitation à tes potes. Astuce : sur téléphone, « Ajouter à l'écran d'accueil » donne une icône comme une vraie appli.
+3. Envoie l'adresse et le code d'invitation à tes potes. Dans l'appli, un bandeau leur propose de l'installer sur leur écran d'accueil.
 
 ### Pendant le Tournoi
 

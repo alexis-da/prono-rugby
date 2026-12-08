@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { niceError, supabase, type Profile } from '../supabase'
+import { InstallButton } from '../components/Install'
 
 export default function InfosPage({ profile, onProfileChange }: { profile: Profile; onProfileChange: () => void }) {
   const [pseudo, setPseudo] = useState(profile.pseudo)
@@ -44,6 +45,15 @@ export default function InfosPage({ profile, onProfileChange }: { profile: Profi
           match boosté n’a pas commencé ; ensuite il est consommé. En cas d’égalité au classement : nombre de scores
           exacts, puis de bons vainqueurs.
         </p>
+      </div>
+
+      <div className="card form">
+        <h2>Application</h2>
+        <p className="muted small">
+          Installe Prono Rugby sur l’écran d’accueil de ton téléphone : il s’ouvrira en plein écran, comme une vraie
+          appli.
+        </p>
+        <InstallButton className="btn primary" />
       </div>
 
       <div className="card form">

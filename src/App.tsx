@@ -9,6 +9,7 @@ import BonusPage from './pages/BonusPage'
 import InfosPage from './pages/InfosPage'
 import AdminPage from './pages/AdminPage'
 import NewPasswordPage from './pages/NewPasswordPage'
+import { InstallBanner } from './components/Install'
 
 type Tab = 'pronos' | 'classement' | 'bonus' | 'infos' | 'admin'
 
@@ -90,6 +91,7 @@ export default function App() {
       </header>
 
       <main className="content">
+        <InstallBanner />
         {tab === 'pronos' && <PronosPage profile={profile} />}
         {tab === 'classement' && <ClassementPage profile={profile} />}
         {tab === 'bonus' && <BonusPage profile={profile} />}

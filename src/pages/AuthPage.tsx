@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { niceError, supabase } from '../supabase'
+import { InstallButton } from '../components/Install'
 
 type Mode = 'login' | 'signup' | 'reset'
 
@@ -81,6 +82,9 @@ export default function AuthPage() {
         <button className="link" type="button" onClick={() => setMode(mode === 'reset' ? 'login' : 'reset')}>
           {mode === 'reset' ? '← Retour à la connexion' : 'Mot de passe oublié ?'}
         </button>
+        <div className="auth-install">
+          <InstallButton className="link" />
+        </div>
       </div>
     </div>
   )
